@@ -1,0 +1,16 @@
+ESC-50 5-fold cross-validation results
+==================================================
+  Pretrained backbone: MIT/ast-finetuned-audioset-10-10-0.4593
+  Epochs: 6
+  Batch size: 8
+  LR: 1e-05
+  Wall time: 56.0 min
+
+  Per-fold accuracy:
+    fold 1: 0.9650
+    fold 2: 0.9850
+    fold 3: 0.9475
+    fold 4: 0.9625
+    fold 5: 0.9450
+
+  Mean: 0.9610 ± 0.0144

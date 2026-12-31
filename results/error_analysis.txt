@@ -1,0 +1,32 @@
+Top 15 confusion pairs (true -> predicted, count out of 40 instances per class):
+   1.            footsteps -> door_wood_knock       (4)
+   2.          water_drops -> clock_tick            (3)
+   3.      washing_machine -> engine                (3)
+   4.           helicopter -> airplane              (3)
+   5.             airplane -> wind                  (3)
+   6.                 wind -> thunderstorm          (2)
+   7.                 wind -> sea_waves             (2)
+   8.               engine -> chainsaw              (2)
+   9.     drinking_sipping -> pouring_water         (2)
+  10.          crying_baby -> laughing              (2)
+  11.             coughing -> sneezing              (2)
+  12.             coughing -> laughing              (2)
+  13.      washing_machine -> water_drops           (1)
+  14.      washing_machine -> train                 (1)
+  15.      washing_machine -> toilet_flush          (1)
+
+Worst 10 classes (per-class accuracy):
+       washing_machine  0.825  (40 samples)
+            helicopter  0.850  (40 samples)
+             footsteps  0.875  (40 samples)
+              airplane  0.875  (40 samples)
+                  wind  0.900  (40 samples)
+      drinking_sipping  0.900  (40 samples)
+              coughing  0.900  (40 samples)
+                   pig  0.925  (40 samples)
+                engine  0.925  (40 samples)
+           water_drops  0.925  (40 samples)
+
+Best class accuracy: 1.000
+Worst class accuracy: 0.825
+Overall accuracy: 0.9610

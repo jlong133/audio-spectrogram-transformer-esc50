@@ -1,0 +1,19 @@
+# Large datasets & extracted features (exceeds GitHub 100 MB limit)
+data/
+*.pt
+*.pth
+
+# Model checkpoints
+checkpoints/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+
+# OS / Editor
+.DS_Store
+Thumbs.db

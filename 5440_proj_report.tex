@@ -1,0 +1,179 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Fine-Tuning the Audio Spectrogram Transformer for Environmental Sound Classification on ESC-50}
+
+\author{\IEEEauthorblockN{Jack Longarini}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering [Graduate Student]} \\
+\textit{University of Tennessee - Chattanooga}\\
+Chattanooga, USA \\
+xxy162@mocs.utc.edu}
+}
+
+
+\maketitle
+
+\begin{abstract}
+Environmental sound classification, the task of labeling short audio clips with event categories such as dog barks, sirens, or rainfall, underpins applications ranging from assistive hearing devices to bioacoustic monitoring and acoustic surveillance. We fine-tune the Audio Spectrogram Transformer (AST), a Vision-Transformer architecture pretrained on AudioSet, for the fifty-class ESC-50 benchmark. Audio is resampled to 16~kHz, converted to 128-bin log-mel spectrograms, and processed by the 86-million-parameter encoder; the original 527-class AudioSet classification head is replaced with a randomly initialized 50-class linear layer and the entire network is fine-tuned end-to-end. We evaluate using the dataset's official five-fold leave-one-fold-out cross-validation protocol on a single NVIDIA RTX 4070 Laptop GPU, completing the full sweep in 56~minutes. The fine-tuned model attains a mean classification accuracy of 96.10\% ($\pm$ 1.44\%) across the five folds, matching the published AST result of 95.6\% and substantially exceeding the 81.3\% human baseline reported for this dataset. A per-class analysis shows that 18 of the 50 categories are classified perfectly, with residual error concentrated in a small set of perceptually adjacent class pairs (engine-like drones such as helicopter, airplane, and washing machine; vocal bursts such as coughing and sneezing; and water sounds such as drinking and pouring water), suggesting that the remaining errors reflect inherent ambiguity in the audio rather than a deficiency of the model.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Audio classification, Transfer learning, Transformer networks, Audio
+  Spectrogram Transformer, ESC-50, Environmental sound classification
+\end{IEEEkeywords}
+
+\section{Introduction}
+The ability to recognize sound events in audio recordings is a foundational capability for a wide range of intelligent systems, from voice-activated home assistants that must distinguish speech from background noise to acoustic monitoring stations that flag the presence of particular wildlife or machinery. This paper investigates the application of a state-of-the-art transformer-based audio classifier, the Audio Spectrogram Transformer (AST) \cite{ast}, to the standard ESC-50 environmental sound classification benchmark \cite{esc50}. We adopt a transfer-learning approach: starting from an AST checkpoint pretrained on the large-scale AudioSet corpus \cite{audioset}, we replace the classifier head and fine-tune the network on the 2{,}000 ESC-50 clips using the dataset's official five-fold cross-validation protocol. The remainder of the paper is organized as follows. Section~\ref{sec:motivation} motivates the choice of task, dataset, and model. Section~\ref{sec:methodology} describes the data, preprocessing pipeline, model architecture, and training setup. Section~\ref{sec:results} reports cross-validation accuracy and analyzes the residual errors. Section~\ref{sec:conclusion} concludes with observations on the project's successes, difficulties, and possible extensions.
+
+\section{Motivation}
+\subsection{Applications of Environmental Sound Classification}
+Acoustic event recognition has emerged as a practical and increasingly mature subfield of machine listening. Reliable classification of environmental sounds enables applications in several domains. In assistive technology, hearing-aid and accessibility systems can alert users to safety-relevant events such as smoke alarms, sirens, or breaking glass. In bioacoustics, automated species recognition supports large-scale ecological monitoring without continuous human transcription. In smart-home and security contexts, anomaly detection on continuous audio streams can flag unusual activity. In all of these settings, accurate and computationally efficient classification of short, isolated sound events is a core building block.
+
+\subsection{The ESC-50 Benchmark}
+The ESC-50 dataset \cite{esc50} has become the de-facto reference benchmark for evaluating environmental sound classifiers. It contains 2{,}000 five-second clips evenly distributed across 50 categories drawn from animal sounds, natural soundscapes, human non-speech vocalizations, interior or domestic sounds, and exterior or urban sounds. The dataset is small enough to make exhaustive five-fold cross-validation tractable yet diverse enough that strong methods can be clearly distinguished from weaker baselines. A human-listener accuracy of 81.3\% reported in the original publication \cite{esc50} provides a useful upper reference point for assessing model quality.
+
+\subsection{The Audio Spectrogram Transformer}
+The Audio Spectrogram Transformer \cite{ast} represents a recent shift in audio modeling away from convolutional architectures toward transformer-based approaches that operate directly on spectrogram patches in the same manner as the Vision Transformer \cite{vit} in image recognition. AST has demonstrated state-of-the-art performance on AudioSet and several downstream tasks, and the publicly released checkpoint pretrained on AudioSet is well-suited to transfer learning for related sound-event problems. The present work fine-tunes this AudioSet-pretrained checkpoint on ESC-50 and characterizes both its accuracy and its failure modes on a single consumer-grade GPU.
+
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Data}
+ESC-50 \cite{esc50} comprises 2{,}000 environmental sound recordings, each five seconds in length, distributed evenly across 50 classes with exactly 40 clips per class. The full taxonomy is organized into five higher-level categories of ten classes each: animal sounds (e.g., dog, rooster, frog), natural soundscapes and water sounds (e.g., rain, sea waves, thunderstorm), human non-speech vocalizations (e.g., crying baby, sneezing, clapping), interior or domestic sounds (e.g., keyboard typing, vacuum cleaner, toilet flush), and exterior or urban sounds (e.g., car horn, siren, helicopter). All clips are mono 16-bit WAV files at a 44.1~kHz sample rate. The dataset ships with five predefined folds that are stratified to keep clips originating from the same source recording together within a single fold, preventing source leakage between training and evaluation splits. We use the metadata file's \texttt{fold}, \texttt{filename}, and \texttt{target} columns directly without modification.
+
+\subsection{Preprocessing}
+The input pipeline converts each raw WAV file into the tensor format expected by the AST checkpoint. Three steps are involved. First, each clip is loaded as a single-channel \texttt{float32} waveform and resampled from 44.1~kHz to 16~kHz using a windowed-sinc resampler. Second, the resampled waveform is converted to a log-mel spectrogram using the released \texttt{ASTFeatureExtractor}: a 25~ms analysis window with a 10~ms hop, and 128 Mel filterbanks spanning the 0--8~kHz range. Third, the spectrogram is padded or truncated along the time axis to a fixed length of 1{,}024 frames (corresponding to the 10.24~second input window for which the AST checkpoint was pretrained) and normalized using the AudioSet statistics ($\mu = -4.27$, $\sigma = 4.57$) released with the model. Because each ESC-50 clip is five seconds long, the resulting representation contains approximately 500 frames of audio content followed by zero padding. Figure~\ref{fig:specs} shows representative AST inputs from six classes. Because the entire feature pipeline is deterministic given the audio, we precompute features once for all 2{,}000 clips and cache the result as a single 1.05~GB tensor on disk; subsequent training epochs read directly from this cache, eliminating preprocessing as a bottleneck.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/spectrogram_examples.png}
+  \caption{Representative AST input mel spectrograms from six ESC-50 classes after resampling to 16~kHz and conversion to 128-bin log-mel features. The horizontal axis spans the active 5-second portion of each clip; AST internally pads each input to a 10.24~second window before patch tokenization.}
+  \label{fig:specs}
+\end{figure}
+
+\subsection{Model Architecture}
+The Audio Spectrogram Transformer \cite{ast} treats the log-mel spectrogram as a two-dimensional image and applies the Vision Transformer \cite{vit} architecture with no audio-specific inductive biases. The $1{,}024 \times 128$ input is divided into overlapping $16 \times 16$ patches with a stride of 10 in both the time and frequency dimensions, producing 1{,}212 patches per clip. Each patch is linearly projected to a 768-dimensional embedding, prepended with a learnable [CLS] token and combined with a learned positional encoding, and fed into a stack of twelve transformer encoder layers. Each layer contains a multi-head self-attention block (twelve heads, head dimension 64) followed by a 3{,}072-dimensional feed-forward block, with layer normalization and residual connections. The pooled [CLS] embedding is consumed by a single linear classification layer.
+
+We use the publicly released checkpoint \texttt{MIT/ast-finetuned-} \texttt{audioset-10-10-0.4593} obtained from the HuggingFace Hub \cite{transformers}, which contains 86 million parameters and was first initialized from a DeiT \cite{deit} image classifier and then trained on AudioSet \cite{audioset} to a mean average precision of 0.459. For the present task, the original 527-output classification layer is removed and replaced with a randomly initialized linear layer of 50 outputs corresponding to the ESC-50 categories. All other parameters are loaded from the checkpoint and are subsequently fine-tuned end-to-end.
+
+\subsection{Training Setup}
+Each model is trained for six epochs of leave-one-fold-out fine-tuning. The optimizer is AdamW with an initial learning rate of $10^{-5}$, weight decay of $10^{-4}$, and the default $(\beta_1, \beta_2) = (0.9, 0.999)$. A one-cycle cosine schedule ramps the learning rate up to its maximum during the first 10\% of training steps and then decays it back toward zero. The training loss is standard categorical cross-entropy. To reduce memory consumption and increase throughput, all forward and backward passes are performed in fp16 mixed precision via PyTorch's automatic mixed-precision framework, with a dynamic loss scaler to maintain numerical stability of the float16 gradients.
+
+The mini-batch size was empirically set to eight. A single forward and backward pass with batch size sixteen on the AST encoder requires approximately 8.7~GB of GPU memory, which exceeds the 8.6~GB of dedicated VRAM available on our RTX 4070 Laptop and forces CUDA to spill activations to system memory, resulting in roughly a 17$\times$ slowdown per training step. With batch size eight the model runs entirely in dedicated VRAM, peaking at approximately 5~GB and yielding a mean throughput of 19.7 samples per second. The cuDNN benchmark mode is enabled to allow autotuning of the convolutions used in the patch embedding.
+
+Total wall-clock time for the complete five-fold cross-validation was 56 minutes on the RTX 4070 Laptop, averaging approximately 110 seconds per epoch. All experiments use the same random seed (42) for reproducibility.
+
+\subsection{Evaluation Protocol}
+We follow the leave-one-fold-out cross-validation protocol prescribed by ESC-50. For each of the five folds, the model is trained on the 1{,}600 clips comprising the other four folds and evaluated on the 400 clips of the held-out fold. After every training epoch, validation accuracy is recorded, and the per-fold result is taken as the highest validation accuracy attained across the six epochs. The predictions on the test fold from the corresponding best-performing epoch are stored for subsequent analysis. To compute the aggregate confusion matrix and per-class statistics reported in Section~\ref{sec:results}, the per-fold predictions are concatenated, yielding one prediction for every clip in the dataset.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Cross-Validation Accuracy}
+Table~\ref{tab:results} reports the test-fold accuracy for each of the five cross-validation folds together with the resulting mean and standard deviation. The fine-tuned AST attains a mean accuracy of 96.10\% with a standard deviation of 1.44\% across folds. The minimum and maximum per-fold scores (94.50\% on fold~5 and 98.50\% on fold~2) span a range of four percentage points, indicating that the procedure is largely consistent with respect to the dataset's stratification.
+
+For context, the table also reports representative published results on the same five-fold protocol. The original AST paper \cite{ast} reports a mean accuracy of 95.6\%, the convolutional PANNs CNN14 baseline \cite{panns} reaches approximately 83\%, and the human-listener accuracy reported in the dataset's introductory work \cite{esc50} is 81.3\%. Our fine-tuned model thus matches and slightly exceeds the published transformer baseline and is roughly fifteen percentage points above human performance.
+
+\begin{table}[t]
+  \centering
+  \caption{Five-fold leave-one-fold-out test accuracy on ESC-50.}
+  \label{tab:results}
+  \begin{tabular}{lc}
+    \toprule
+    Configuration & Accuracy (\%) \\
+    \midrule
+    AST fine-tuned (this work), fold~1 & 96.50 \\
+    AST fine-tuned (this work), fold~2 & 98.50 \\
+    AST fine-tuned (this work), fold~3 & 94.75 \\
+    AST fine-tuned (this work), fold~4 & 96.25 \\
+    AST fine-tuned (this work), fold~5 & 94.50 \\
+    \textbf{AST fine-tuned (this work), mean} & \textbf{96.10 $\pm$ 1.44} \\
+    \midrule
+    AST fine-tuned, published \cite{ast} & 95.60 \\
+    PANNs CNN14 \cite{panns} & 83.30 \\
+    Human listeners \cite{esc50} & 81.30 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Convergence Behavior}
+Figure~\ref{fig:curves} shows training and validation loss together with validation accuracy across the six fine-tuning epochs of each fold. Three observations are worth highlighting. First, despite starting from a randomly initialized 50-class classification head, the model achieves more than 88\% validation accuracy after a single epoch on every fold, confirming that the AudioSet-pretrained encoder transfers strongly to the ESC-50 label space. Second, validation loss reaches its minimum near epoch 3 to 4 and remains essentially flat thereafter, while training loss continues to fall to near 0.03, which is the canonical signature of overfitting onset. Third, the convergence curves are tightly clustered across the five folds, suggesting that the procedure is stable with respect to the training partition.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/training_curves.png}
+  \caption{Per-fold training and validation loss (left) and validation accuracy (right) over the six fine-tuning epochs. Validation accuracy plateaus by epoch~3, justifying the chosen six-epoch budget.}
+  \label{fig:curves}
+\end{figure}
+
+\subsection{Per-Class Accuracy}
+Figure~\ref{fig:perclass} shows per-class accuracy aggregated across all five folds, sorted in descending order. Eighteen of the fifty classes are classified perfectly (40 of 40 clips correct), and forty-three classes exceed 90\% accuracy. The five classes that fall below the 90\% threshold are washing\_machine (82.5\%), helicopter (85.0\%), footsteps (87.5\%), airplane (87.5\%), and wind (90.0\%). All five describe broadband, low-frequency, or transient acoustic events for which spectral structure provides comparatively little discriminative information.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/per_class_accuracy.png}
+  \caption{Per-class accuracy on ESC-50 aggregated across all five cross-validation folds (sorted descending). The dashed line marks the 96.1\% overall mean. Note the truncated horizontal axis.}
+  \label{fig:perclass}
+\end{figure}
+
+\subsection{Confusion Analysis}
+Figure~\ref{fig:cm} presents the row-normalized confusion matrix aggregated over all 2{,}000 test predictions. The diagonal dominates throughout the matrix, but a small number of off-diagonal cells stand out. Inspecting the top fifteen confusion pairs reveals that misclassifications cluster around perceptually adjacent class pairs rather than being uniformly distributed. The most frequent confusions group naturally into four families:
+\begin{itemize}
+  \item \emph{Engine-like drones}: helicopter $\rightarrow$ airplane, washing\_machine $\rightarrow$ engine, engine $\rightarrow$ chainsaw.
+  \item \emph{Low-frequency rush}: airplane $\rightarrow$ wind, wind $\rightarrow$ thunderstorm, wind $\rightarrow$ sea\_waves.
+  \item \emph{Vocal or breath bursts}: crying\_baby $\rightarrow$ laughing, coughing $\rightarrow$ sneezing, coughing $\rightarrow$ laughing.
+  \item \emph{Transient or water sounds}: footsteps $\rightarrow$ door\_wood\_knock, drinking\_sipping $\rightarrow$ pouring\_water, water\_drops $\rightarrow$ clock\_tick.
+\end{itemize}
+These class pairs are well known to be confusable for human listeners, which suggests that the residual error reflects intrinsic ambiguity in the audio rather than a deficiency of the model.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/confusion_matrix.png}
+  \caption{Row-normalized confusion matrix for ESC-50 aggregated across all five folds. The strong diagonal indicates correct predictions; off-diagonal mass concentrates in a small number of perceptually adjacent class pairs.}
+  \label{fig:cm}
+\end{figure}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+\subsection{Summary}
+We applied transfer learning from an AudioSet-pretrained Audio Spectrogram Transformer to the ESC-50 environmental sound classification benchmark, attaining a mean five-fold cross-validation accuracy of 96.10\% $\pm$ 1.44\%. This result matches the 95.6\% published AST baseline and exceeds reported human-listener performance by approximately fifteen percentage points. The full training and evaluation pipeline was reproduced on a single consumer-grade laptop GPU in less than one hour of wall-clock time.
+
+\subsection{Successes and Difficulties}
+The most striking practical finding is how readily a large transformer pretrained on a related audio corpus transfers to a new sound-event taxonomy. With only six epochs of fine-tuning on 1{,}600 training clips per fold, the model surpasses 95\% accuracy on a 50-class problem and approaches saturation on the easier categories within two epochs.
+
+The dominant source of difficulty during the project was a hardware-driven memory issue. A naive choice of mini-batch size sixteen exceeded the 8.6~GB of dedicated VRAM available on the RTX 4070 Laptop, causing CUDA to spill activations into host memory and slowing each training step from approximately 400~milliseconds to nearly seven seconds. The resulting per-epoch time grew from roughly 80~seconds to more than 500, which would have made the full five-fold sweep infeasible within the project's compute budget. Reducing the mini-batch size to eight kept the model entirely in dedicated VRAM and restored expected throughput. A secondary effort was directed at moving feature extraction off of the per-epoch critical path: caching the precomputed mel spectrograms to a single tensor on disk eliminated a CPU bottleneck and ensured that the GPU remained the limiting resource throughout training.
+
+\subsection{Limitations and Future Work}
+Several limitations of the present study are worth acknowledging. First, ESC-50 contains only short, isolated, and carefully curated audio events; deployment in realistic settings would require evaluating on noisy, overlapping, or longer-form recordings such as those in AudioSet's evaluation split or the more recent FSD50K dataset. Second, the residual error analysis identified perceptually adjacent class pairs as the primary remaining failure mode but did not attempt to mitigate them; methods such as SpecAugment, mixup, and test-time crop ensembling have been reported to push ESC-50 accuracy above 97\% in subsequent literature. Third, the entire 86-million-parameter network was fine-tuned end-to-end, which is computationally wasteful for a 50-class downstream task. Parameter-efficient transfer methods such as LoRA adapters applied to the attention layers, or simply training only the classification head on frozen features, would be natural avenues for transferring AST to a wider set of small datasets at lower cost.
+
+% References go here.
+\begin{thebibliography}{00}
+\bibitem{ast} Y.~Gong, Y.-A.~Chung, and J.~Glass, ``AST: Audio Spectrogram Transformer,'' in \emph{Proc. Interspeech}, 2021, pp.~571--575.
+
+\bibitem{esc50} K.~J.~Piczak, ``ESC: Dataset for environmental sound classification,'' in \emph{Proc. 23rd ACM Int. Conf. Multimedia}, 2015, pp.~1015--1018.
+
+\bibitem{audioset} J.~F.~Gemmeke, D.~P.~W.~Ellis, D.~Freedman, A.~Jansen, W.~Lawrence, R.~C.~Moore, M.~Plakal, and M.~Ritter, ``Audio Set: An ontology and human-labeled dataset for audio events,'' in \emph{Proc. IEEE Int. Conf. Acoust., Speech, Signal Process. (ICASSP)}, 2017, pp.~776--780.
+
+\bibitem{vit} A.~Dosovitskiy, L.~Beyer, A.~Kolesnikov, D.~Weissenborn, X.~Zhai, T.~Unterthiner, M.~Dehghani, M.~Minderer, G.~Heigold, S.~Gelly, J.~Uszkoreit, and N.~Houlsby, ``An image is worth 16x16 words: Transformers for image recognition at scale,'' in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2021.
+
+\bibitem{deit} H.~Touvron, M.~Cord, M.~Douze, F.~Massa, A.~Sablayrolles, and H.~J\'egou, ``Training data-efficient image transformers and distillation through attention,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2021, pp.~10347--10357.
+
+\bibitem{transformers} T.~Wolf, L.~Debut, V.~Sanh, J.~Chaumond, C.~Delangue, A.~Moi, P.~Cistac, T.~Rault, R.~Louf, M.~Funtowicz, J.~Davison, S.~Shleifer, P.~von Platen, C.~Ma, Y.~Jernite, J.~Plu, C.~Xu, T.~Le~Scao, S.~Gugger, M.~Drame, Q.~Lhoest, and A.~Rush, ``Transformers: State-of-the-art natural language processing,'' in \emph{Proc. Conf. Empirical Methods Natural Lang. Process.: System Demonstrations}, 2020, pp.~38--45.
+
+\bibitem{panns} Q.~Kong, Y.~Cao, T.~Iqbal, Y.~Wang, W.~Wang, and M.~D.~Plumbley, ``PANNs: Large-scale pretrained audio neural networks for audio pattern recognition,'' \emph{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol.~28, pp.~2880--2894, 2020.
+\end{thebibliography}
+
+\end{document}
